@@ -1,0 +1,161 @@
+services:
+  # -------------------
+  # Database for Patient-Service
+  # -------------------
+  patient-service-db:
+    image: postgres:16
+    container_name: patient-service-db
+    restart: always
+    environment:
+      POSTGRES_USER: admin_viewer
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: patientdb
+      TZ: Asia/Kolkata
+    ports:
+      - "5000:5432"
+    volumes:
+      - patient_data:/var/lib/postgresql/data
+    networks:
+      - internal-network
+
+  auth-service-db:
+    image: postgres:16
+    container_name: auth-service-db
+    restart: always
+    environment:
+      POSTGRES_USER: admin_viewer
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: authdb
+      TZ: Asia/Kolkata
+    ports:
+      - "5001:5432"
+    volumes:
+      - auth_data:/var/lib/postgresql/data
+    networks:
+      - internal-network
+
+
+  # -------------------
+  # Kafka Service (Bitnami)
+  # -------------------
+  kafka:
+    image: bitnamilegacy/kafka:3.3.2
+    container_name: kafka
+    restart: always
+    ports:
+      - "9092:9092"
+      - "9094:9094"
+    environment:
+      - KAFKA_CFG_PROCESS_ROLES=controller,broker
+      - KAFKA_CFG_NODE_ID=0
+      - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=0@kafka:9093
+    networks:
+      - internal-network
+
+  # -------------------
+  # Patient-Service
+  # -------------------
+  patient-service-app:
+    build:
+      context: .
+      dockerfile: Patient-Service/Dockerfile
+    container_name: patient-service-app
+    volumes:
+      - ./Patient-Service:/app/Patient-Service
+    depends_on:
+      - patient-service-db
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - BILLING_SERVICE_ADDRESS=billing-service-app
+      - BILLING_SERVICE_GRPC_PORT=9001
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    restart: always
+    networks:
+      - internal-network
+
+  # -------------------
+  # Auth-Service
+  # -------------------
+  auth-service-app:
+    build:
+      context: .
+      dockerfile: Auth-Service/Dockerfile
+    container_name: auth-service-app
+    volumes:
+      - ./Auth-Service:/app/Auth-Service
+    depends_on:
+      - auth-service-db
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    restart: always
+    networks:
+      - internal-network
+
+  # -------------------
+  # Billing-Service
+  # -------------------
+  billing-service-app:
+    build:
+      context: .
+      dockerfile: Billing-Service/Dockerfile
+    container_name: billing-service-app
+    ports:
+      - "4001:4001"
+      - "9001:9001"
+    volumes:
+      - ./Billing-Service:/app/Billing-Service
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    restart: always
+    networks:
+      - internal-network
+
+  analytics-service-app:
+    build:
+      context: .
+      dockerfile: analytics-service/Dockerfile
+    image: analytics-service:latest
+    container_name: analytics-service-app
+    ports:
+      - "4002:4002"
+    volumes:
+      - ./Analytics-Service:/app/Analytics-Service
+    environment:
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    restart: always
+    networks:
+      - internal-network
+
+  # -------------------
+  # API Gateway
+  # -------------------
+  api-gateway-app:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    image: api-gateway:latest
+    container_name: api-gateway-app
+    ports:
+      - "4003:4003"
+    volumes:
+      - ./API-Gateway:/app/API-Gateway
+    depends_on:
+      - billing-service-app
+      - patient-service-app
+      - analytics-service-app
+      - kafka
+    restart: always
+    networks:
+      - internal-network
+
+volumes:
+  patient_data:
+  auth_data:
+
+networks:
+  internal-network:
+    driver: bridge
